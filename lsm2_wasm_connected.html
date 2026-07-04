@@ -1,0 +1,408 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>LSM Tree Visualizer</title>
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+
+        :root {
+            --teal:   #3dd6c0;
+            --amber:  #e8a44a;
+            --red:    #e06c6c;
+            --green:  #7ecb8f;
+        }
+
+        body {
+            font-family: 'Courier New', monospace;
+            background: #111;
+            color: #ccc;
+            padding: 24px;
+        }
+
+        h1 {
+            text-align: center;
+            font-size: 22px;
+            font-weight: normal;
+            letter-spacing: 2px;
+            text-transform: uppercase;
+            color: #eee;
+            margin-bottom: 24px;
+            border-bottom: 1px solid #333;
+            padding-bottom: 16px;
+        }
+
+        .controls {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+            justify-content: center;
+            margin-bottom: 10px;
+        }
+
+        input[type=text], input[type=number] {
+            background: #1e1e1e;
+            border: 1px solid #444;
+            color: #eee;
+            padding: 8px 10px;
+            border-radius: 4px;
+            font-family: inherit;
+            font-size: 13px;
+            width: 130px;
+            outline: none;
+        }
+        input[type=number] { width: 60px; }
+        input:focus { border-color: #888; }
+
+        button {
+            background: #2a2a2a;
+            border: 1px solid #444;
+            color: #ccc;
+            padding: 8px 14px;
+            border-radius: 4px;
+            font-family: inherit;
+            font-size: 13px;
+            cursor: pointer;
+        }
+        button:hover:not(:disabled) { background: #2a2a2a; color: #eee; border-color: var(--teal); }
+        button:disabled { opacity: 0.35; cursor: not-allowed; }
+        button.del { color: var(--red); border-color: #5a2a2a; }
+        button.del:hover:not(:disabled) { background: #2a1a1a; border-color: var(--red); }
+
+        #status {
+            text-align: center;
+            font-size: 12px;
+            color: #555;
+            margin: 12px 0;
+        }
+
+        .container {
+            display: flex;
+            gap: 20px;
+            margin-top: 20px;
+        }
+
+        .box {
+            flex: 1;
+            background: #1a1a1a;
+            border: 1px solid #333;
+            border-radius: 6px;
+            padding: 16px;
+            min-height: 160px;
+        }
+
+        .box h2 {
+            font-size: 13px;
+            font-weight: normal;
+            letter-spacing: 1px;
+            text-transform: uppercase;
+            color: #666;
+            margin-bottom: 12px;
+            padding-bottom: 8px;
+            border-bottom: 1px solid #2a2a2a;
+        }
+
+        .key {
+            display: inline-block;
+            margin: 3px;
+            padding: 4px 10px;
+            border-radius: 3px;
+            background: rgba(61, 214, 192, 0.08);
+            border: 1px solid rgba(61, 214, 192, 0.25);
+            font-size: 13px;
+            color: var(--teal);
+        }
+        .key.tombstone {
+            color: #555;
+            text-decoration: line-through;
+            border-color: #2a2a2a;
+            background: transparent;
+        }
+        .key.found { border-color: var(--green); color: var(--green); background: rgba(126,203,143,0.1); }
+
+        .sstable {
+            background: rgba(232, 164, 74, 0.06);
+            border: 1px solid rgba(232, 164, 74, 0.2);
+            border-radius: 3px;
+            padding: 8px 12px;
+            margin-bottom: 8px;
+            font-size: 13px;
+            color: var(--amber);
+        }
+        .sstable.found { border-color: var(--green); color: var(--green); background: rgba(126,203,143,0.08); }
+
+        #statsBox {
+            margin-top: 20px;
+            background: #1a1a1a;
+            border: 1px solid #333;
+            border-radius: 6px;
+            padding: 16px;
+        }
+        #statsBox h2 {
+            font-size: 13px;
+            font-weight: normal;
+            letter-spacing: 1px;
+            text-transform: uppercase;
+            color: #666;
+            margin-bottom: 12px;
+            padding-bottom: 8px;
+            border-bottom: 1px solid #2a2a2a;
+        }
+        .stats-grid {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 12px;
+        }
+        .stat-item {
+            background: #111;
+            border: 1px solid #2a2a2a;
+            border-radius: 4px;
+            padding: 10px 14px;
+        }
+        .stat-label { font-size: 11px; color: #555; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 4px; }
+        .stat-value { font-size: 20px; color: var(--teal); }
+
+        .sub-controls {
+            display: flex;
+            gap: 8px;
+            justify-content: center;
+            align-items: center;
+            font-size: 13px;
+            color: #555;
+        }
+    </style>
+</head>
+<body>
+
+    <h1>LSM Tree Visualizer</h1>
+
+    <div class="controls">
+        <input type="text" id="keyInput" placeholder="key">
+        <input type="text" id="valueInput" placeholder="value">
+        <button id="insertBtn" disabled>Insert</button>
+        <button id="getBtn" disabled>Get</button>
+        <button id="deleteBtn" class="del" disabled>Delete</button>
+        <button id="flushBtn" disabled>Flush</button>
+        <button id="compactBtn" disabled>Compact</button>
+    </div>
+
+    <div class="sub-controls">
+        Threshold:
+        <input type="number" id="thresholdInput" value="4" min="1">
+        <button id="setThresholdBtn" disabled>Set</button>
+        &nbsp;
+        <button id="recoverBtn" disabled>Recover WAL</button>
+    </div>
+
+    <div id="status">Initializing WASM…</div>
+
+    <div class="container">
+        <div class="box">
+            <h2>Memtable</h2>
+            <div id="memtableContent"></div>
+        </div>
+        <div class="box">
+            <h2>SSTables</h2>
+            <div id="sstableContent"></div>
+        </div>
+    </div>
+
+    <div id="statsBox">
+        <h2>Live Stats</h2>
+        <div class="stats-grid">
+            <div class="stat-item"><div class="stat-label">Writes</div><div class="stat-value" id="s_writes">0</div></div>
+            <div class="stat-item"><div class="stat-label">Deletes</div><div class="stat-value" id="s_deletes">0</div></div>
+            <div class="stat-item"><div class="stat-label">Reads (memtable)</div><div class="stat-value" id="s_reads_mem">0</div></div>
+            <div class="stat-item"><div class="stat-label">Reads (SSTable)</div><div class="stat-value" id="s_reads_sst">0</div></div>
+            <div class="stat-item"><div class="stat-label">Not Found</div><div class="stat-value" id="s_not_found">0</div></div>
+            <div class="stat-item"><div class="stat-label">Compactions</div><div class="stat-value" id="s_compact">0</div></div>
+            <div class="stat-item"><div class="stat-label">Memtable Size</div><div class="stat-value" id="s_mem_size">0</div></div>
+            <div class="stat-item"><div class="stat-label">SSTable Count</div><div class="stat-value" id="s_sst_count">0</div></div>
+            <div class="stat-item"><div class="stat-label">Threshold</div><div class="stat-value" id="s_threshold">4</div></div>
+        </div>
+    </div>
+
+    <script src="lsm.js"></script>
+    <script>
+        const TOMBSTONE = "__DEL__";
+
+        let putFunc, getFunc, delFunc, flushFunc, compactFunc, setThresholdFunc, recoverWalFunc;
+
+        let mem_threshold = 4;
+        let memtable = new Map();
+        let sstables  = [];
+
+        // JS-tracked stats — incremented directly on every operation, always accurate
+        const stats = { writes: 0, deletes: 0, reads_mem: 0, reads_sst: 0, not_found: 0, compactions: 0 };
+
+        function refreshStats() {
+            document.getElementById("s_writes").textContent    = stats.writes;
+            document.getElementById("s_deletes").textContent   = stats.deletes;
+            document.getElementById("s_reads_mem").textContent = stats.reads_mem;
+            document.getElementById("s_reads_sst").textContent = stats.reads_sst;
+            document.getElementById("s_not_found").textContent = stats.not_found;
+            document.getElementById("s_compact").textContent   = stats.compactions;
+            document.getElementById("s_mem_size").textContent  = memtable.size;
+            document.getElementById("s_sst_count").textContent = sstables.length;
+            document.getElementById("s_threshold").textContent = mem_threshold;
+        }
+
+        function render() {
+            const memDiv = document.getElementById("memtableContent");
+            memDiv.innerHTML = '';
+            for (let [k, v] of memtable.entries()) {
+                const span = document.createElement('span');
+                const isTomb = v === TOMBSTONE;
+                span.className = 'key' + (isTomb ? ' tombstone' : '');
+                span.textContent = isTomb ? `${k} [del]` : `${k}=${v}`;
+                memDiv.appendChild(span);
+            }
+
+            const sstDiv = document.getElementById("sstableContent");
+            sstDiv.innerHTML = '';
+            sstables.forEach((sst, idx) => {
+                const d = document.createElement('div');
+                d.className = 'sstable';
+                const entries = [...sst.entries()]
+                    .map(([k, v]) => v === TOMBSTONE ? `${k}[del]` : `${k}=${v}`)
+                    .join('  ');
+                d.textContent = `[${idx}]  ${entries}`;
+                sstDiv.appendChild(d);
+            });
+
+            refreshStats();
+        }
+
+        function highlightKey(key) {
+            document.querySelectorAll('.key').forEach(el => {
+                el.classList.toggle('found',
+                    el.textContent.startsWith(key + "=") || el.textContent.startsWith(key + " "));
+            });
+            document.querySelectorAll('.sstable').forEach(el => {
+                el.classList.toggle('found',
+                    el.textContent.includes(key + "=") || el.textContent.includes(key + "[del]"));
+            });
+        }
+
+        function setStatus(msg) { document.getElementById("status").textContent = msg; }
+
+        function enableControls() {
+            setStatus("Ready");
+            ["insertBtn","getBtn","deleteBtn","flushBtn","compactBtn","setThresholdBtn","recoverBtn"]
+                .forEach(id => document.getElementById(id).disabled = false);
+        }
+
+        function maybeFlush() {
+            if (memtable.size >= mem_threshold) flushMemtable();
+            else render();
+        }
+
+        // Insert
+        document.getElementById("insertBtn").addEventListener('click', () => {
+            const key = document.getElementById("keyInput").value.trim();
+            const val = document.getElementById("valueInput").value.trim();
+            if (!key) return;
+            putFunc(key, val);
+            memtable.set(key, val);
+            stats.writes++;
+            maybeFlush();
+            highlightKey(key);
+        });
+
+        // Get — JS resolves which level answered so we can track it accurately
+        document.getElementById("getBtn").addEventListener('click', () => {
+            const key = document.getElementById("keyInput").value.trim();
+            if (!key) return;
+
+            getFunc(key); // exercise WASM path (bloom filter, sparse index, WAL etc.)
+
+            let result = null, source = null;
+            if (memtable.has(key)) {
+                result = memtable.get(key);
+                source = "memtable";
+            } else {
+                for (let i = sstables.length - 1; i >= 0; i--) {
+                    if (sstables[i].has(key)) { result = sstables[i].get(key); source = `SSTable ${i}`; break; }
+                }
+            }
+
+            if (result === null) {
+                stats.not_found++;
+                setStatus(`"${key}" — not found`);
+            } else if (result === TOMBSTONE) {
+                stats.not_found++;
+                setStatus(`"${key}" — deleted (tombstone)`);
+            } else {
+                if (source === "memtable") stats.reads_mem++; else stats.reads_sst++;
+                setStatus(`"${key}" = ${result}  (from ${source})`);
+                highlightKey(key);
+            }
+            render();
+        });
+
+        // Delete
+        document.getElementById("deleteBtn").addEventListener('click', () => {
+            const key = document.getElementById("keyInput").value.trim();
+            if (!key) return;
+            delFunc(key);
+            memtable.set(key, TOMBSTONE);
+            stats.deletes++;
+            maybeFlush();
+        });
+
+        // Flush
+        function flushMemtable() {
+            if (memtable.size === 0) return;
+            flushFunc();
+            sstables.push(new Map([...memtable.entries()].sort()));
+            memtable.clear();
+            render();
+        }
+        document.getElementById("flushBtn").addEventListener('click', flushMemtable);
+
+        // Compact
+        document.getElementById("compactBtn").addEventListener('click', () => {
+            if (sstables.length <= 1) { setStatus("Need ≥ 2 SSTables to compact."); return; }
+            compactFunc();
+            const merged = new Map();
+            for (let sst of sstables) for (let [k,v] of sst) merged.set(k, v);
+            for (let [k,v] of merged) if (v === TOMBSTONE) merged.delete(k);
+            sstables = [new Map([...merged].sort())];
+            stats.compactions++;
+            render();
+        });
+
+        // Set threshold
+        document.getElementById("setThresholdBtn").addEventListener('click', () => {
+            const t = parseInt(document.getElementById("thresholdInput").value, 10);
+            if (!t || t < 1) return;
+            mem_threshold = t;
+            setThresholdFunc(t);
+            if (memtable.size >= mem_threshold) flushMemtable(); else render();
+        });
+
+        // Recover WAL
+        document.getElementById("recoverBtn").addEventListener('click', () => {
+            const count = recoverWalFunc();
+            setStatus(`WAL recovered ${count} entries into WASM memtable.`);
+            render();
+        });
+
+        // WASM init
+        Module.onRuntimeInitialized = () => {
+            putFunc          = Module.cwrap('put',                    null,     ['string','string']);
+            getFunc          = Module.cwrap('get',                    'string', ['string']);
+            delFunc          = Module.cwrap('del',                    null,     ['string']);
+            flushFunc        = Module.cwrap('flush_table',            null,     []);
+            compactFunc      = Module.cwrap('compact_table',          null,     []);
+            setThresholdFunc = Module.cwrap('set_memtable_threshold', null,     ['number']);
+            recoverWalFunc   = Module.cwrap('recover_wal',            'number', []);
+            enableControls();
+            render();
+        };
+
+        ["insertBtn","getBtn","deleteBtn","flushBtn","compactBtn","setThresholdBtn","recoverBtn"]
+            .forEach(id => document.getElementById(id).disabled = true);
+    </script>
+</body>
+</html>
